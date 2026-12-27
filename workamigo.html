@@ -3003,7 +3003,9 @@ ${extra ? `\nNew answers for this job: ${clip(extra.a, 4000)}\n` : ""}`;
 const packetSlug = it => { const w = s => String(s || "").normalize("NFKD").replace(/[^\w]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40); return `${dayKey(Date.now())}_${w(it.company) || "Job"}_${w(it.role) || "Role"}`; };
 const QUESTIONS_RULE = `list each missing thing once, as its own short question (under 100 characters) in "questions", with "file": true when it's a file to upload (a transcript, say) and false when it's something to type. Never ask for what the saved answers or the resume already answer, also when the form words it differently ("Mobile number" is their saved "Phone"). When the form wants several of one kind (three references), ask ONE question that says how many. Say who or what is meant when it could be misread: a reference is another person who knows their work, never the person themself (a saved one with their own email or phone is a mistake: ask). Leave the employer's name out unless the answer is only true for that employer. End a yes-or-no question with "(Yes/No)". What they already answered for this job, or gave fewer of than the form wants, is never asked again: fill in what there is, never repeat one or use the person themself, and say in "note" what is still missing; that alone never makes the job a "question"`;
 // A form's resume (or cover letter) box that Claude's upload tool can't reach: the job waits for the person to drag the file onto it. Both fill briefs get these words from here.
-const ATTACH_RULE = `if the form asks for the resume (or the cover letter) as a file and file_upload could not attach it, fill in everything else you can on that page first, leave the tab open on that page and mark the job "attach", with "attach" listing what is missing: ["resume"], ["cover"] or both, "tab" the tabId of its tab, and "written" every answer in the form so far that you wrote yourself (also one written into the notes earlier), each with its question. One try is enough: some sites hide that box from file_upload ("not a file input"), and clicking it opens a window you can't use. Never mark a job "review" while a file the form requires is missing`;
+const ATTACH_RULE = `if the form asks for the resume (or the cover letter) as a file and file_upload could not attach it, fill in everything else you can on that page first (an answer that is missing there too is asked for later), leave the tab open on that page and mark the job "attach", with "attach" listing what is missing: ["resume"], ["cover"] or both, "tab" the tabId of its tab, and "written" every answer in the form so far that you wrote yourself (also one written into the notes earlier), each with its question. One try is enough: some sites hide that box from file_upload ("not a file input"), and clicking it opens a window you can't use. Never mark a job "review" while a file the form requires is missing`;
+// A form on its way that needs an answer nobody gave: many sites forget everything when the tab closes (SmartRecruiters), so it stays open and the answer is filled in there. Both fill briefs get these words from here.
+const MISSING_RULE = `If a required field needs something you don't have and they weren't asked for it yet, leave it empty and fill in everything else you can on that page, also the choices and boxes after it. Look over the whole page, so everything it still needs is asked for at once. Press the page's own Save button if it has one, but never the final Submit. Never close the tab: a site can lose what was filled in. Leave it open on that page, give the page's address in "form_url", list the answers you wrote yourself so far under "written", and mark the job "question": ${QUESTIONS_RULE}. Once the person has answered, you carry on in that tab`;
 // The short run that adds the file by itself (app/lib/reach.mjs): the app swaps Claude's script for its own fixed one, which puts an ordinary upload box next to each hidden one.
 const REACH_BRIEF = (tab, files) => `# Add a file to the form in tab ${tab}
 
@@ -3075,9 +3077,9 @@ ${jobData(g.it)}
 
 1. Go to its tab (if it's gone, open its form again from its notes). Stay in that one tab: never open a second tab for the job. Fill every field from its notes. Upload the resume file with file_upload wherever the form asks for a resume or CV, and the cover letter file wherever it asks for one; if the cover letter is a text box, paste the text of cover.html instead. Never upload any other file. About files: ${ATTACH_RULE}. Also ${ENTRIES_RULE}.
 2. Never create an account, type a password, sign in or solve a CAPTCHA. If the form turns out to need a sign-in, stop and leave its tab on that page: "signin", with the job site's name in "site" (for example "Workday") and the page's address in "form_url". If a CAPTCHA or bot check is in the way, stop and close its tab with tabs_close_mcp: "skipped", with why in "note".
-3. If a required field needs something you don't have and they weren't asked for it yet, close the job's tab with tabs_close_mcp and mark it "question": ${QUESTIONS_RULE}. Its form is opened again in a new tab and filled in one go once the person has answered.
+3. ${MISSING_RULE}
 4. Never press the form's final Submit, Apply or Send button: the person checks the form in Chrome and submits it themselves. When every field you can fill is filled, mark it "review" and leave its tab open. Never close the tab of a form you filled. List each answer you wrote yourself under "written" with the question and your full answer: why this company, a cover letter (the question "Cover letter" and its text), anything more than facts copied from the notes or the resume. If you wrote nothing yourself, "written" is [].
-5. If you couldn't fill it in, close its tab with tabs_close_mcp: "failed", with what happened in "note". Only a job marked "review", "signin" or "attach" keeps its tab open.
+5. If you couldn't fill it in, close its tab with tabs_close_mcp: "failed", with what happened in "note". Only a job marked "review", "question", "signin" or "attach" keeps its tab open.
 6. Add what you entered to answers.md.
 7. ${WEB_RULE}
 
@@ -3091,10 +3093,10 @@ status is "review", "attach", "question", "signin", "skipped" or "failed".
 // and stops on the review page. Still on the sign-in page, or a bot check: the job keeps waiting, and says why.
 const TERMS_Q = "May Claude tick boxes that say you agree to a form's terms? (yes or no)";
 function signinBrief(g, docs, sep, extra, profile){
-  const it = g.it, file = g.wait === "file", what = attachWords(g).join(" and "); // file: the person added the file the form asked for; they did not sign in
-  return `# ${file ? "Carry on with one application after the person added a file" : "Fill in one application after the person signed in"}. Never submit it
+  const it = g.it, file = g.wait === "file", asked = g.wait === "answer", mine = file || asked, what = attachWords(g).join(" and "); // file: the person added the file the form asked for; asked: they answered what was missing. Either way they did not sign in, and the form in the tab is filled in up to there
+  return `# ${file ? "Carry on with one application after the person added a file" : asked ? "Carry on with one application after the person answered your questions" : "Fill in one application after the person signed in"}. Never submit it
 
-You help the person using this computer apply to a job.${file ? ` You filled in its form earlier, but its ${what} box could not be reached by file_upload, so the file was added afterwards in the job's Chrome tab. Carry on with the form.` : ` Its form sits behind an account on ${clip(g.site, 30) || "the employer's job site"}. They were asked to sign in themselves, in the job's Chrome tab. You only fill the form.`}
+You help the person using this computer apply to a job.${file ? ` You filled in its form earlier, but its ${what} box could not be reached by file_upload, so the file was added afterwards in the job's Chrome tab. Carry on with the form.` : asked ? ` You filled in its form earlier as far as you could and left its tab open, because something was missing. The person has answered now: see the new answers in section 3. Carry on with the form.` : ` Its form sits behind an account on ${clip(g.site, 30) || "the employer's job site"}. They were asked to sign in themselves, in the job's Chrome tab. You only fill the form.`}
 
 ## 1. Use only this computer's Chrome
 ${BROWSER_RULE()}
@@ -3109,24 +3111,24 @@ ${jobData(it)}
 ## 3. About the person
 Use only what is below, the notes and their resume. Never invent or stretch anything.
 ${aboutPerson(extra, profile)}
-## 4. Find the tab and check the ${file ? "file" : "sign-in"}
-1. Call tabs_context_mcp. If a tab there is on this job's site and doesn't show another job's form, use it: it is the tab ${file ? "you filled in before" : "the person signed in"}. Otherwise open the address where its tab was left (section 2) in a new tab. From here on, stay in that one tab: never open a second tab for this job.
-2. ${file ? `The tab already holds what was filled in before: don't start over and don't retype anything. Look at the form's ${what} ${attachOf(g).length > 1 ? "boxes" : "box"}: it must now show the file as attached. Check that in a picture of the page (computer, screenshot): the text you read from the page may leave that part out. If it isn't there, try to attach it again; when that fails too: ${ATTACH_RULE}. If the page asks to sign in, to create an account, to confirm an email address or for a code, stop: never type a password, create an account, press a sign-in button or read their email. Leave the tab on that page and mark the job "signin".` : `If the page asks to sign in, to create an account, to confirm an email address or for a code: stop. Never type a password, create an account, press a sign-in button or read their email. Leave the tab on that page and mark the job "signin".`}
+## 4. Find the tab and check the ${file ? "file" : asked ? "form" : "sign-in"}
+1. Call tabs_context_mcp. If a tab there is on this job's site and doesn't show another job's form, use it: it is the tab ${mine ? "you filled in before" : "the person signed in"}. Otherwise open the address where its tab was left (section 2) in a new tab. From here on, stay in that one tab: never open a second tab for this job.
+2. ${file ? `The tab already holds what was filled in before: don't start over and don't retype anything. Look at the form's ${what} ${attachOf(g).length > 1 ? "boxes" : "box"}: it must now show the file as attached. Check that in a picture of the page (computer, screenshot): the text you read from the page may leave that part out. If it isn't there, try to attach it again; when that fails too: ${ATTACH_RULE}. If the page asks to sign in, to create an account, to confirm an email address or for a code, stop: never type a password, create an account, press a sign-in button or read their email. Leave the tab on that page and mark the job "signin".` : asked ? `Look at a picture of the page first (computer, screenshot). What was filled in before should still be there: don't start over and don't retype any of it. If the site lost it, or you had to open the form again, fill it in again from the notes, from the first page on, the resume file too. If the page asks to sign in, to create an account, to confirm an email address or for a code, stop: never type a password, create an account, press a sign-in button or read their email. Leave the tab on that page and mark the job "signin".` : `If the page asks to sign in, to create an account, to confirm an email address or for a code: stop. Never type a password, create an account, press a sign-in button or read their email. Leave the tab on that page and mark the job "signin".`}
 3. If a CAPTCHA or any "are you a robot" check shows, now or on a later page: never solve it and never try to get around it. Stop, leave the tab there and mark the job "blocked".
 4. If the site says the job is closed, or that they already applied to it, close the tab with tabs_close_mcp and mark it "skipped" with that in "note".
-${file ? "" : `5. The account that is signed in is the person's own: they just signed in themselves. Never ask about it, even when its email differs from the one in section 3, and leave the account's own email and sign-in name as they are.
+${file || (asked && !g.site) ? "" : `5. The account that is signed in is the person's own: they ${asked ? "" : "just "}signed in themselves. Never ask about it, even when its email differs from the one in section 3, and leave the account's own email and sign-in name as they are.
 6. If they are signed in but the tab isn't on the form yet (it shows the job, or the account's home page), press Apply on this job. If the site asks how, pick "Autofill with Resume" or "Use My Last Application" when it's offered, otherwise "Apply Manually".
 `}
 ## 5. Fill the form, page by page
-${file ? "Once the file shows as attached, press the page's Next or Continue button and fill the pages that are left, up to the page that shows the whole application. The pages before it are done: don't go back to them.\n" : ""}1. Read the notes first. Then let the site do the work: wherever it offers to fill the form from the resume file or from a past application ("Autofill with Resume", "Use My Last Application" and the like), use that, and keep what it fills in. Upload the resume file with file_upload wherever a page asks for a resume or CV, and the cover letter file wherever it asks for one; if the cover letter is a text box, paste the text of the cover.html next to the notes instead. About files: ${ATTACH_RULE}.
+${file ? "Once the file shows as attached, press the page's Next or Continue button and fill the pages that are left, up to the page that shows the whole application. The pages before it are done: don't go back to them.\n" : asked ? "Fill in what was missing with the new answers first. Then press the page's Next or Continue button, if it has one, and fill the pages that are left, up to the page that shows the whole application or has only the final Submit.\n" : ""}1. Read the notes first. Then let the site do the work: wherever it offers to fill the form from the resume file or from a past application ("Autofill with Resume", "Use My Last Application" and the like), use that, and keep what it fills in. Upload the resume file with file_upload wherever a page asks for a resume or CV, and the cover letter file wherever it asks for one; if the cover letter is a text box, paste the text of the cover.html next to the notes instead. About files: ${ATTACH_RULE}.
 2. Fill by hand only what is still needed: the required fields that are empty (marked with a star, or named in an error after you press the page's button), from the notes, section 3 and the resume. Leave an optional field empty, unless it already shows on the page as an empty box or choice and the notes or section 3 have its answer. The exception is the Experience and Education sections: ${ENTRIES_RULE}.
 3. Don't redo what the site filled in. Leave its wording, descriptions and locations as they are. Change an entry only when it is plainly wrong in a way an employer would notice at once: a wrong employer or school name, wrong dates, the same entry twice, or something that isn't a job listed under work experience (delete that one).
 4. Skills: leave them exactly as the site filled them in, even when there are few or none. Never search for, add or remove skills one by one. Only if the page won't go on without skills, add three from the resume.
 5. Work fast. Read a page once (get_page_text or read_page), fill its fields together in one browser_batch, and look at a picture of the page only when you need to see it. Don't check each field after you type it: press the page's "Save and Continue" or "Next" button and let the site's own error messages say what is missing. If the page then shows errors, fix what you can with what you have.
 6. Workday forms go: My Information, My Experience, Application Questions, Voluntary Disclosures, Self Identify, Review. Other sites use other names. Go on until the page that shows the whole application to check, or the page where the only button left is the final Submit.
 7. Questions the person may choose not to answer (gender, race or ethnicity, veteran status, disability): give their saved answer. If there is none, pick the choice that declines to answer. Where that form asks for their name and today's date, fill them in.
-8. A box that says the person agrees to terms or a privacy notice, or confirms their answers are true: tick it only if section 3 says you may ("${TERMS_Q}"). If section 3 says no, leave it, stop on that page and mark the job "review", with the page and the box they must tick in "note". If section 3 doesn't say and the form can't go on without it, mark the job "question" with exactly that question, and save and close the tab as step 9 says.
-9. If a required field needs something you don't have and they weren't asked for it yet, leave it empty. Press the page's own Save button if it has one, so what is filled in is kept, but never the final Submit. Then close the tab with tabs_close_mcp, give the address it was on in "form_url" and mark the job "question": ${QUESTIONS_RULE}. The form is opened again there and filled in one go once the person has answered. If a page won't go on without something they were already asked for, stop there instead: leave the tab open and mark the job "review", with what is missing in "note".
+8. A box that says the person agrees to terms or a privacy notice, or confirms their answers are true: tick it only if section 3 says you may ("${TERMS_Q}"). If section 3 says no, leave it, stop on that page and mark the job "review", with the page and the box they must tick in "note". If section 3 doesn't say and the form can't go on without it, mark the job "question" with exactly that question, and leave the tab open as step 9 says.
+9. ${MISSING_RULE}. If a page won't go on without something they were already asked for, stop there instead: leave the tab open and mark the job "review", with what is missing in "note".
 10. Stop on the review page. Never press the final Submit, Apply or Send button, and never close the tab of a form you filled: the person checks the form in Chrome and submits it themselves. Mark it "review". List each answer you wrote yourself under "written" with the question and your full answer: why this company, a cover letter (the question "Cover letter" and its text), anything more than facts copied from the notes or the resume. If you wrote nothing yourself, "written" is [].
 11. If you couldn't fill it in, close the tab with tabs_close_mcp and mark it "failed", with what happened in "note": one short, plain sentence.
 12. Add a short list of what you entered by hand to the notes.
@@ -3403,8 +3405,8 @@ function fillError(e, key){
 // Every job has a Claude session of its own, and so a Chrome tab group of its own: what one employer's page says is never
 // in the conversation when another employer's form is filled. The job's later runs (after you sign in, after you answer a
 // question) carry on that session (--resume), which has its tab, so nothing opens twice. A tab stays open only when it
-// needs you: a filled form that waits for your Submit, a sign-in page, a bot check. Claude closes the tab of a job it
-// crossed off, could not fill or has a question about, and opens that form again once you have answered.
+// needs you: a filled form that waits for your Submit, a half-filled one that waits for your answer, a sign-in page, a
+// bot check. Claude closes the tab of a job it crossed off, could not fill, or has a question about before it filled anything in.
 const OWN_FOR = 864e5;
 const ownSess = s => s && s.sess && Date.now() - (s.at || 0) < OWN_FOR ? s.sess : ""; // the session that has this job's tab
 // --- one shortlist open at a time --------------------------------------------------------------------------------
@@ -3755,11 +3757,12 @@ async function fillHere(v, jobs, extra){
       const y = jobIn(p2.res, it.n);
       if (!y){ lines.push(`${it.n}. ${it.company}: Claude didn't say. Check its tab in Chrome.`); tell(); continue; }
       const att = missingOf(y); // a file the form needs that Claude couldn't attach: it waits for you, like a sign-in. "review" with a missing file is "attach"
-      const status = att.length ? "signin" : y.status === "question" && !questionsOf(y).length ? "failed" : ["submitted", "review", "question", "skipped", "failed", "signin"].includes(y.status) ? y.status : "failed", qs = status === "question" ? questionsOf(y) : [];
-      const written = status === "review" || att.length ? p2.written : [];
+      const mute = !att.length && y.status === "question" && !questionsOf(y).length; // a question without its text: the form is still open, so Try again goes on there
+      const status = att.length || mute ? "signin" : ["submitted", "review", "question", "skipped", "failed", "signin"].includes(y.status) ? y.status : "failed", qs = status === "question" ? questionsOf(y) : [];
+      const written = ["review", "question", "signin"].includes(status) ? p2.written : [];
       const s = {status, questions: qs, question: qs.map(z => z.q).join("; "), note: status === "failed" ? clip(y.note, 200) || "Claude didn't say why." : [note, clip(y.note, 200)].filter(Boolean).join(" "), written,
         sess: p2.sid || p1.sid, dir: rel, resume, cover, answers: pdir + sep + "answers.md", form: formOf(y) || formOf(x),
-        ...(status === "signin" ? {site: clip(y.site, 30), rel} : {}), ...(att.length ? {wait: "file", attach: att} : {})};
+        ...(status === "signin" ? {site: clip(y.site, 30), rel} : {}), ...(att.length ? {wait: "file", attach: att} : qs.length ? {wait: "answer"} : mute ? {wait: "failed", asked: true} : {}), ...(status !== "review" && extra ? {given: givenOf(null, extra)} : {})}; // "answer": its tab is still open with what was filled in, and the answer goes on there
       put(it, s);
       if (["submitted", "review", "skipped"].includes(status)) logApp(it, s);
       if (status === "submitted") packetToDrive(it, s);
@@ -3816,27 +3819,31 @@ async function useAnswer(v, n, extra, t){ // Apply again for that job, with the 
   saveChat(fillKey(v), loadChat(fillKey(v)).filter(m => m.t !== t)); render();
   return false;
 }
+const givenOf = (s, extra) => [extra && extra.a, s && s.given].filter(Boolean).join("\n"); // what the person answered for this one job, newest first: kept until its form is filled in, so Try again still has it
+const folderOf = s => [s && s.rel, s && s.dir].find(d => /^packets\/[\w-]+$/.test(d || "")) || ""; // the job's own folder
 async function continueSignin(v, n, extra){
-  const id = v.listId, key = fillKey(v), it = v.items.find(x => x.n === n), s0 = fillState(id)[n];
-  if (!it || !s0 || !s0.rel || filling.size || !canChat()) return false;
+  const id = v.listId, key = fillKey(v), it = v.items.find(x => x.n === n), s0 = fillState(id)[n], rel = folderOf(s0), given = givenOf(s0, extra);
+  if (given) extra = {n, a: given};
+  if (!it || !s0 || !rel || filling.size || !canChat()) return false;
   filling.set(id, [n]); fillingKey = key; fillPhase = "fill"; chatError.delete(key); render();
   let ok = false;
   try {
     if (!(await hasChrome())){ chromeHere = {err:"nochrome"}; throw new Error("Chrome isn't set up on this computer yet. The steps are at the top of this page"); }
     const profile = await loadProfile(), cv = await cvHere();
     if (!cv) throw new Error("Pick your CV first. The step is at the top of this page");
-    const {pdir, sep, docs} = await jobFolder(id, it, s0.rel, cv, ""), resume = pdir + sep + cv.name;
+    const {pdir, sep, docs} = await jobFolder(id, it, rel, cv, ""), resume = pdir + sep + cv.name;
     if (!(await desk.fs.exists(resume))) await copyTo(s0.resume && (await desk.fs.exists(s0.resume)) ? s0.resume : cv.path, resume);
     const cover = s0.cover && (await desk.fs.exists(s0.cover)) ? s0.cover : "";
     const filed = s0.wait === "file" || (s0.wait === "failed" && attachOf(s0).length > 0); // the person added a file (the try after it may have failed): not a sign-in
-    const p = await addFiles(await claudeRun("fill.md", signinBrief({it, pdir, resume, cover, site: s0.site, form: s0.form, wait: filed ? "file" : s0.wait, attach: s0.attach}, docs, sep, extra, profile), {chrome:CHROME_FILL, dir:s0.rel, files:["answers.md"], sess: ownSess(s0)}),
-      {it, pdir, resume, cover, docs, sep, extra, profile, rel: s0.rel, form: s0.form});
+    const asked = !filed && (s0.wait === "answer" || (s0.wait === "failed" && s0.asked === true)); // the person answered what was missing in a form that is still open (the try after it may have failed)
+    const p = await addFiles(await claudeRun("fill.md", signinBrief({it, pdir, resume, cover, site: s0.site, form: s0.form, wait: filed ? "file" : asked ? "answer" : s0.wait, attach: s0.attach}, docs, sep, extra, profile), {chrome:CHROME_FILL, dir:rel, files:["answers.md"], sess: ownSess(s0)}),
+      {it, pdir, resume, cover, docs, sep, extra, profile, rel, form: s0.form});
     const x = jobIn(p.res, n) || {}, qs = x.status === "question" ? questionsOf(x) : [];
     const att = missingOf(x); // the file is still missing: it keeps waiting for it
     const status = qs.length ? "question" : att.length ? "signin" : x.status === "review" || x.status === "skipped" ? x.status : "signin"; // anything else: it keeps waiting, and says why
-    const wait = status !== "signin" ? "" : att.length ? "file" : x.status === "signin" ? "signin" : x.status === "blocked" ? "check" : "failed";
-    const written = status === "review" || att.length || wait === "failed" ? writtenOf({written: p.written}, s0.written) : [];
-    const s = {...s0, status, wait, attach: wait === "file" ? att : wait === "failed" && filed ? attachOf(s0) : [], questions: qs, question: qs.map(y => y.q).join("; "), note: clip(x.note, 200), written, sess: p.sid, resume, cover, form: (safeUrl(x.form_url) && linkOk(safeUrl(x.form_url)) ? safeUrl(x.form_url) : "") || s0.form || "", at: Date.now()};
+    const wait = status === "question" ? "answer" : status !== "signin" ? "" : att.length ? "file" : x.status === "signin" ? "signin" : x.status === "blocked" ? "check" : "failed";
+    const written = status === "skipped" ? [] : writtenOf({written: p.written}, s0.written); // also while it waits for a sign-in or a bot check: the form is ready later
+    const s = {...s0, status, wait, attach: wait === "file" ? att : wait === "failed" && filed ? attachOf(s0) : [], asked: wait === "failed" && (asked || (!filed && x.status === "question")), given: status === "review" || status === "skipped" ? "" : given, questions: qs, question: qs.map(y => y.q).join("; "), note: clip(x.note, 200), written, sess: p.sid, resume, cover, form: (safeUrl(x.form_url) && linkOk(safeUrl(x.form_url)) ? safeUrl(x.form_url) : "") || s0.form || "", at: Date.now()};
     const st = fillState(id); st[n] = s; lsSet("fill:" + id, JSON.stringify(st));
     alertNew(v, it, status);
     if (status === "question"){ const a = numsIn("answered", id); a.delete(n); saveNums("answered", id, a); }
@@ -3849,8 +3856,8 @@ async function continueSignin(v, n, extra){
   finally { filling.delete(id); fillingKey = null; fillPhase = ""; render(); checkAccess(); nextUp(); syncPause(); }
   return ok;
 }
-// Apply again for one job, with what you just answered. A job that came through a sign-in carries on in its form.
-const applyAgain = (v, it, extra) => (fillState(v.listId)[it.n] || {}).rel ? continueSignin(v, it.n, extra) : fillHere(v, [it], extra);
+// Apply again for one job, with what you just answered. A job that came through a sign-in, or whose form is still open, carries on in its form.
+const applyAgain = (v, it, extra) => (s => s.rel || (s.wait === "answer" && folderOf(s)))(fillState(v.listId)[it.n] || {}) ? continueSignin(v, it.n, extra) : fillHere(v, [it], extra);
 function settleJob(id, n, how){ // "Don't submit", or "I submitted it"
   const v = lastView && lastView.listId === id ? lastView : null, it = v && v.items.find(x => x.n === n), st = fillState(id), s = st[n];
   if (!it || !s) return;

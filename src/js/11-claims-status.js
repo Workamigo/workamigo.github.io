@@ -177,8 +177,8 @@ function fillError(e, key){
 // Every job has a Claude session of its own, and so a Chrome tab group of its own: what one employer's page says is never
 // in the conversation when another employer's form is filled. The job's later runs (after you sign in, after you answer a
 // question) carry on that session (--resume), which has its tab, so nothing opens twice. A tab stays open only when it
-// needs you: a filled form that waits for your Submit, a sign-in page, a bot check. Claude closes the tab of a job it
-// crossed off, could not fill or has a question about, and opens that form again once you have answered.
+// needs you: a filled form that waits for your Submit, a half-filled one that waits for your answer, a sign-in page, a
+// bot check. Claude closes the tab of a job it crossed off, could not fill, or has a question about before it filled anything in.
 const OWN_FOR = 864e5;
 const ownSess = s => s && s.sess && Date.now() - (s.at || 0) < OWN_FOR ? s.sess : ""; // the session that has this job's tab
 // --- one shortlist open at a time --------------------------------------------------------------------------------
