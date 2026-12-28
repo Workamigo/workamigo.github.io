@@ -152,11 +152,12 @@ async function fillHere(v, jobs, extra){
       const y = jobIn(p2.res, it.n);
       if (!y){ lines.push(`${it.n}. ${it.company}: Claude didn't say. Check its tab in Chrome.`); tell(); continue; }
       const att = missingOf(y); // a file the form needs that Claude couldn't attach: it waits for you, like a sign-in. "review" with a missing file is "attach"
-      const status = att.length ? "signin" : y.status === "question" && !questionsOf(y).length ? "failed" : ["submitted", "review", "question", "skipped", "failed", "signin"].includes(y.status) ? y.status : "failed", qs = status === "question" ? questionsOf(y) : [];
-      const written = status === "review" || att.length ? p2.written : [];
+      const mute = !att.length && y.status === "question" && !questionsOf(y).length; // a question without its text: the form is still open, so Try again goes on there
+      const status = att.length || mute ? "signin" : ["submitted", "review", "question", "skipped", "failed", "signin"].includes(y.status) ? y.status : "failed", qs = status === "question" ? questionsOf(y) : [];
+      const written = ["review", "question", "signin"].includes(status) ? p2.written : [];
       const s = {status, questions: qs, question: qs.map(z => z.q).join("; "), note: status === "failed" ? clip(y.note, 200) || "Claude didn't say why." : [note, clip(y.note, 200)].filter(Boolean).join(" "), written,
         sess: p2.sid || p1.sid, dir: rel, resume, cover, answers: pdir + sep + "answers.md", form: formOf(y) || formOf(x),
-        ...(status === "signin" ? {site: clip(y.site, 30), rel} : {}), ...(att.length ? {wait: "file", attach: att} : {})};
+        ...(status === "signin" ? {site: clip(y.site, 30), rel} : {}), ...(att.length ? {wait: "file", attach: att} : qs.length ? {wait: "answer"} : mute ? {wait: "failed", asked: true} : {}), ...(status !== "review" && extra ? {given: givenOf(null, extra)} : {})}; // "answer": its tab is still open with what was filled in, and the answer goes on there
       put(it, s);
       if (["submitted", "review", "skipped"].includes(status)) logApp(it, s);
       if (status === "submitted") packetToDrive(it, s);
@@ -213,27 +214,31 @@ async function useAnswer(v, n, extra, t){ // Apply again for that job, with the 
   saveChat(fillKey(v), loadChat(fillKey(v)).filter(m => m.t !== t)); render();
   return false;
 }
+const givenOf = (s, extra) => [extra && extra.a, s && s.given].filter(Boolean).join("\n"); // what the person answered for this one job, newest first: kept until its form is filled in, so Try again still has it
+const folderOf = s => [s && s.rel, s && s.dir].find(d => /^packets\/[\w-]+$/.test(d || "")) || ""; // the job's own folder
 async function continueSignin(v, n, extra){
-  const id = v.listId, key = fillKey(v), it = v.items.find(x => x.n === n), s0 = fillState(id)[n];
-  if (!it || !s0 || !s0.rel || filling.size || !canChat()) return false;
+  const id = v.listId, key = fillKey(v), it = v.items.find(x => x.n === n), s0 = fillState(id)[n], rel = folderOf(s0), given = givenOf(s0, extra);
+  if (given) extra = {n, a: given};
+  if (!it || !s0 || !rel || filling.size || !canChat()) return false;
   filling.set(id, [n]); fillingKey = key; fillPhase = "fill"; chatError.delete(key); render();
   let ok = false;
   try {
     if (!(await hasChrome())){ chromeHere = {err:"nochrome"}; throw new Error("Chrome isn't set up on this computer yet. The steps are at the top of this page"); }
     const profile = await loadProfile(), cv = await cvHere();
     if (!cv) throw new Error("Pick your CV first. The step is at the top of this page");
-    const {pdir, sep, docs} = await jobFolder(id, it, s0.rel, cv, ""), resume = pdir + sep + cv.name;
+    const {pdir, sep, docs} = await jobFolder(id, it, rel, cv, ""), resume = pdir + sep + cv.name;
     if (!(await desk.fs.exists(resume))) await copyTo(s0.resume && (await desk.fs.exists(s0.resume)) ? s0.resume : cv.path, resume);
     const cover = s0.cover && (await desk.fs.exists(s0.cover)) ? s0.cover : "";
     const filed = s0.wait === "file" || (s0.wait === "failed" && attachOf(s0).length > 0); // the person added a file (the try after it may have failed): not a sign-in
-    const p = await addFiles(await claudeRun("fill.md", signinBrief({it, pdir, resume, cover, site: s0.site, form: s0.form, wait: filed ? "file" : s0.wait, attach: s0.attach}, docs, sep, extra, profile), {chrome:CHROME_FILL, dir:s0.rel, files:["answers.md"], sess: ownSess(s0)}),
-      {it, pdir, resume, cover, docs, sep, extra, profile, rel: s0.rel, form: s0.form});
+    const asked = !filed && (s0.wait === "answer" || (s0.wait === "failed" && s0.asked === true)); // the person answered what was missing in a form that is still open (the try after it may have failed)
+    const p = await addFiles(await claudeRun("fill.md", signinBrief({it, pdir, resume, cover, site: s0.site, form: s0.form, wait: filed ? "file" : asked ? "answer" : s0.wait, attach: s0.attach}, docs, sep, extra, profile), {chrome:CHROME_FILL, dir:rel, files:["answers.md"], sess: ownSess(s0)}),
+      {it, pdir, resume, cover, docs, sep, extra, profile, rel, form: s0.form});
     const x = jobIn(p.res, n) || {}, qs = x.status === "question" ? questionsOf(x) : [];
     const att = missingOf(x); // the file is still missing: it keeps waiting for it
     const status = qs.length ? "question" : att.length ? "signin" : x.status === "review" || x.status === "skipped" ? x.status : "signin"; // anything else: it keeps waiting, and says why
-    const wait = status !== "signin" ? "" : att.length ? "file" : x.status === "signin" ? "signin" : x.status === "blocked" ? "check" : "failed";
-    const written = status === "review" || att.length || wait === "failed" ? writtenOf({written: p.written}, s0.written) : [];
-    const s = {...s0, status, wait, attach: wait === "file" ? att : wait === "failed" && filed ? attachOf(s0) : [], questions: qs, question: qs.map(y => y.q).join("; "), note: clip(x.note, 200), written, sess: p.sid, resume, cover, form: (safeUrl(x.form_url) && linkOk(safeUrl(x.form_url)) ? safeUrl(x.form_url) : "") || s0.form || "", at: Date.now()};
+    const wait = status === "question" ? "answer" : status !== "signin" ? "" : att.length ? "file" : x.status === "signin" ? "signin" : x.status === "blocked" ? "check" : "failed";
+    const written = status === "skipped" ? [] : writtenOf({written: p.written}, s0.written); // also while it waits for a sign-in or a bot check: the form is ready later
+    const s = {...s0, status, wait, attach: wait === "file" ? att : wait === "failed" && filed ? attachOf(s0) : [], asked: wait === "failed" && (asked || (!filed && x.status === "question")), given: status === "review" || status === "skipped" ? "" : given, questions: qs, question: qs.map(y => y.q).join("; "), note: clip(x.note, 200), written, sess: p.sid, resume, cover, form: (safeUrl(x.form_url) && linkOk(safeUrl(x.form_url)) ? safeUrl(x.form_url) : "") || s0.form || "", at: Date.now()};
     const st = fillState(id); st[n] = s; lsSet("fill:" + id, JSON.stringify(st));
     alertNew(v, it, status);
     if (status === "question"){ const a = numsIn("answered", id); a.delete(n); saveNums("answered", id, a); }
@@ -246,8 +251,8 @@ async function continueSignin(v, n, extra){
   finally { filling.delete(id); fillingKey = null; fillPhase = ""; render(); checkAccess(); nextUp(); syncPause(); }
   return ok;
 }
-// Apply again for one job, with what you just answered. A job that came through a sign-in carries on in its form.
-const applyAgain = (v, it, extra) => (fillState(v.listId)[it.n] || {}).rel ? continueSignin(v, it.n, extra) : fillHere(v, [it], extra);
+// Apply again for one job, with what you just answered. A job that came through a sign-in, or whose form is still open, carries on in its form.
+const applyAgain = (v, it, extra) => (s => s.rel || (s.wait === "answer" && folderOf(s)))(fillState(v.listId)[it.n] || {}) ? continueSignin(v, it.n, extra) : fillHere(v, [it], extra);
 function settleJob(id, n, how){ // "Don't submit", or "I submitted it"
   const v = lastView && lastView.listId === id ? lastView : null, it = v && v.items.find(x => x.n === n), st = fillState(id), s = st[n];
   if (!it || !s) return;

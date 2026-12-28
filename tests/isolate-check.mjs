@@ -9,9 +9,9 @@ const check = async (name, fn) => { try { await fn(); console.log("ok   " + name
 const must = (ok, msg) => { if (!ok) throw new Error(msg); };
 const same = (a, b, msg) => must(JSON.stringify(a) === JSON.stringify(b), `${msg}: got ${JSON.stringify(a)}, expected ${JSON.stringify(b)}`);
 
-const NAMES = ["const LOCKED = ", "const chromeTools = ", "const CHROME_LOOK = ", "const CHROME_FILL = ", "const CHROME_NEVER = ", "async function workDir(", "const clip = ", "const BROWSER_RULE = ", "function aboutPerson(", "const packetSlug = ", "const QUESTIONS_RULE = ", "const ATTACH_RULE = ", "const ENTRIES_RULE = ", "const attachOf = ",
+const NAMES = ["const LOCKED = ", "const chromeTools = ", "const CHROME_LOOK = ", "const CHROME_FILL = ", "const CHROME_NEVER = ", "async function workDir(", "const clip = ", "const BROWSER_RULE = ", "function aboutPerson(", "const packetSlug = ", "const QUESTIONS_RULE = ", "const ATTACH_RULE = ", "const MISSING_RULE = ", "const ENTRIES_RULE = ", "const attachOf = ",
   "const jobData = ", "const WEB_RULE = ", "const docsLine = ", "function prepBrief(", "const filesLine = ", "function fillBrief(", "const TERMS_Q = ", "function signinBrief(", "const docsDir = ", "async function docsFor(", "async function saveDoc(", "const copyTo = ", "async function jobFolder(",
-  "const questionsOf = ", "function fillResult(", "async function claudeRun(", "const missingOf = ", "const writtenOf = ", "const jobIn = ", "const REACH_BRIEF = ", "async function reachFile(", "async function addFiles(", "async function fillHere(", "async function continueSignin(", "const applyAgain = "];
+  "const questionsOf = ", "function fillResult(", "async function claudeRun(", "const missingOf = ", "const writtenOf = ", "const jobIn = ", "const REACH_BRIEF = ", "async function reachFile(", "async function addFiles(", "async function fillHere(", "const givenOf = ", "const folderOf = ", "async function continueSignin(", "const applyAgain = "];
 const b64 = s => Buffer.from(s).toString("base64");
 function world({mode = "tailor", answers = [], signin = [], host = null} = {}){
   const disk = new Map([["/h/.workamigo/cv.pdf", "MY CV"], ["/h/.workamigo/base-resume.html", "<p>base</p>"]]), runs = [], fill = {}, W = {disk, runs, fill, errors: [], play: () => ({})};
@@ -128,6 +128,41 @@ await check("a question, then the answer: the same folder and session go on", as
   const w = world(), it = job(1), v = view([it]); w.play = () => ({status: "question", questions: [{q: "When?", file: false}], sid: "own1"}); await w.fillHere(v, [it]);
   const dir = w.fill[1].dir; must(dir, "folder not remembered"); w.play = () => ({}); await w.applyAgain(v, it, {n: 1, a: "When?: May"});
   same([w.runs[1].cwd, flag(w.runs[1], "--resume")], ["/h/.workamigo/" + dir, "own1"], "folder and session"); must(w.runs[1].text.includes("New answers for this job: When?: May"), "the answer is not in the brief");
+});
+const askedAt = {status: "question", questions: [{q: "Which team?", file: false}], form_url: "https://jobs.example.com/form/2", written: [{q: "Message to the team", a: "Hello"}], sid: "own1"};
+await check("a question on a later page: the answer goes on in the open tab, nothing starts over", async () => {
+  const w = world(), it = job(1), v = view([it]); w.play = r => r.file === "fill.md" ? askedAt : {}; await w.fillHere(v, [it]);
+  same([w.fill[1].status, w.fill[1].wait, w.fill[1].form, w.fill[1].written], ["question", "answer", askedAt.form_url, askedAt.written], "what is kept");
+  const before = w.runs.length; w.play = () => ({status: "review", written: [{q: "Why us?", a: "Robots"}]}); must(await w.applyAgain(v, it, {n: 1, a: "Which team?: Motors"}), "failed: " + w.errors);
+  const r = w.runs.at(-1); same([w.runs.length - before, r.file, flag(r, "--resume"), r.cwd], [1, "fill.md", "own1", w.runs[0].cwd], "one run, in the same session and folder, and no new look at the posting");
+  must(r.text.includes("New answers for this job: Which team?: Motors") && /don't start over and don't retype/.test(r.text) && r.text.includes(askedAt.form_url) && !/signed in themselves/.test(r.text), r.text.slice(0, 400));
+  same([w.fill[1].status, w.fill[1].wait, w.fill[1].given, w.fill[1].written], ["review", "", "", [...askedAt.written, {q: "Why us?", a: "Robots"}]], "ready, with every answer Claude wrote");
+});
+await check("an answer whose try fails: Try again still has the answer, and it isn't turned into a sign-in", async () => {
+  const w = world(), it = job(1), v = view([it]); w.play = r => r.file === "fill.md" ? askedAt : {}; await w.fillHere(v, [it]);
+  w.play = () => ({status: "failed", note: "The page was slow"}); await w.applyAgain(v, it, {n: 1, a: "Which team?: Motors"});
+  same([w.fill[1].status, w.fill[1].wait, w.fill[1].written], ["signin", "failed", askedAt.written], "after a failed try");
+  w.play = () => ({...askedAt, questions: [{q: "Start date?"}], written: []}); await w.continueSignin(v, 1);
+  must(/after the person answered/.test(w.runs.at(-1).text) && w.runs.at(-1).text.includes("Which team?: Motors"), "the answer is gone"); same([w.fill[1].status, w.fill[1].wait], ["question", "answer"], "a second question");
+  w.play = () => ({}); await w.applyAgain(v, it, {n: 1, a: "Start date?: May"}); const t = w.runs.at(-1).text; must(t.includes("Start date?: May") && t.includes("Which team?: Motors"), "one of the two answers is gone"); same(w.fill[1].status, "review", "state");
+});
+await check("a sign-in page or a bot check after an answer: what Claude wrote and what the person answered are kept", async () => {
+  for (const [status, wait] of [["signin", "signin"], ["blocked", "check"]]){
+    const w = world(), it = job(1), v = view([it]); w.play = r => r.file === "fill.md" ? askedAt : {}; await w.fillHere(v, [it]);
+    w.play = () => ({status}); await w.applyAgain(v, it, {n: 1, a: "Which team?: Motors"}); same([w.fill[1].wait, w.fill[1].written], [wait, askedAt.written], status);
+    w.play = () => ({}); await w.continueSignin(v, 1); must(w.runs.at(-1).text.includes("Which team?: Motors"), status + ": the answer is gone"); same([w.fill[1].status, w.fill[1].written], ["review", askedAt.written], status + ", then ready");
+  }
+});
+await check("a question without its text: Try again goes on in the open tab", async () => {
+  const w = world(), it = job(1), v = view([it]); w.play = r => r.file === "fill.md" ? {...askedAt, questions: []} : {}; await w.fillHere(v, [it]);
+  same([w.fill[1].status, w.fill[1].wait, w.fill[1].asked, !!w.fill[1].rel, w.fill[1].written], ["signin", "failed", true, true, askedAt.written], "state"); const n = w.runs.length;
+  await w.continueSignin(v, 1); same([w.runs.length - n, w.fill[1].wait, w.fill[1].asked], [1, "failed", true], "again without its text"); must(/after the person answered/.test(w.runs.at(-1).text), "it talks about a sign-in");
+});
+await check("an answer on a sign-in site keeps the rules for its account; a job saved by an older version starts as before", async () => {
+  const w = world({signin: [1]}), it = job(1), v = view([it]); w.play = () => ({status: "signin", site: "Workday", form_url: "https://a.example.com/f"}); await w.fillHere(v, [it]);
+  w.play = () => askedAt; await w.continueSignin(v, 1); w.play = () => ({}); await w.applyAgain(v, it, {n: 1, a: "Which team?: Motors"});
+  must(/after the person answered/.test(w.runs.at(-1).text) && /leave the account's own email and sign-in name as they are/.test(w.runs.at(-1).text), "the account's rules are missing");
+  const o = world(); o.fill[1] = {status: "question", question: "When?", dir: "packets/old", sess: "s", at: 1}; await o.applyAgain(view([job(1)]), job(1), {n: 1, a: "When?: May"}); same(o.runs.map(r => r.file), ["prepare.md", "fill.md"], "an old one");
 });
 await check("after a sign-in: the job's own folder and session, only its notes can be written", async () => {
   const w = world({signin: [1]}), it = job(1), v = view([it, job(2)]); w.play = r => { write(w, r, "resume.html", "x"); return {status: "signin", site: "Workday", form_url: "https://a.example.com/f", sid: "own2"}; }; await w.fillHere(v, [it]); same(w.fill[1].status, "signin", "state");

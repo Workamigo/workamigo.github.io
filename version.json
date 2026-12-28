@@ -1,4 +1,4 @@
 {
-  "version": 28,
-  "what": "Workamigo now adds your resume on forms that hide their upload box, then goes on to the next pages. If that doesn't work, it tells you that only the resume is missing. Experience and Education are filled in too, even when they're optional."
+  "version": 29,
+  "what": "When Claude has a question about a form, it now leaves the form open in Chrome and carries on there once you answer. Before, it closed the form and filled it in again from the start. If a try fails, your answer is kept for the next one."
 }
